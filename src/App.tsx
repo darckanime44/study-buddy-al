@@ -48,6 +48,8 @@ import { AnnouncementsBanner } from './components/AnnouncementsBanner';
 import { TRANSLATIONS } from './i18n';
 import { getUserStoragePrefix, seedNewUserStorage } from './utils/authUtils';
 import { CheckCircle2, AlertCircle, UserPlus, X } from 'lucide-react';
+import { buildCloudPayload, fetchUserStudyData, upsertUserStudyData } from './cloudSync';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 
 const SEED_ANNOUNCEMENTS: AnnouncementItem[] = [
   {
