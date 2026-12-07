@@ -2,12 +2,14 @@ import { FormEvent, useEffect, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
+  Cloud,
   Eye,
   EyeOff,
   GraduationCap,
   KeyRound,
   Lock,
   LogIn,
+  Mail,
   ShieldCheck,
   Sparkles,
   UserPlus,
@@ -23,8 +25,9 @@ import {
   normalizeIdentifier,
   verifyPassword,
 } from '../utils/authUtils';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 
-type AuthMode = 'login' | 'signup' | 'reset';
+type AuthMode = 'login' | 'signup' | 'reset' | 'cloud';
 
 interface AuthModalProps {
   open: boolean;
@@ -64,6 +67,13 @@ export function AuthModal({
   const [selectedProfileId, setSelectedProfileId] = useState<string>('');
   const [unlockPin, setUnlockPin] = useState('');
 
+  // Supabase Cloud Auth state
+  const [cloudTab, setCloudTab] = useState<'signin' | 'signup'>('signin');
+  const [cloudEmail, setCloudEmail] = useState('');
+  const [cloudPassword, setCloudPassword] = useState('');
+  const [cloudFullName, setCloudFullName] = useState('');
+  const [showCloudPassword, setShowCloudPassword] = useState(false);
+
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -75,7 +85,9 @@ export function AuthModal({
       setSuccessMsg(null);
       setPin('');
       setUnlockPin('');
+      setCloudPassword('');
       setShowPin(false);
+      setShowCloudPassword(false);
       setSelectedProfileId(accounts[0]?.id ?? '');
     }
   }, [open, initialMode, accounts]);
@@ -88,7 +100,9 @@ export function AuthModal({
     setSuccessMsg(null);
     setPin('');
     setUnlockPin('');
+    setCloudPassword('');
     setShowPin(false);
+    setShowCloudPassword(false);
     if (next === 'reset' && !selectedProfileId && accounts.length > 0) {
       setSelectedProfileId(accounts[0].id);
     }
@@ -110,7 +124,6 @@ export function AuthModal({
 
     const hasPin = Boolean(profile.passwordHash && profile.passwordSalt);
     if (!hasPin) {
-      // One-click profile switching on the same device
       onLoginSuccess(profile);
       return;
     }
@@ -243,6 +256,92 @@ export function AuthModal({
     }
   };
 
+  const handleCloudAuthSubmit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setSuccessMsg(null);
+
+    if (!isSupabaseConfigured || !supabase) {
+      setErrorMsg(
+        language === 'en'
+          ? 'Supabase cloud sync is not configured in environment variables.'
+          : 'පරිසර විචල්‍ය වල Supabase සැකසුම් සම්පූර්ණ නැත.'
+      );
+      return;
+    }
+
+    const trimmedEmail = cloudEmail.trim();
+    if (!trimmedEmail || !cloudPassword) {
+      setErrorMsg(
+        language === 'en'
+          ? 'Please enter both email and password.'
+          : 'කරුණාකර Email සහ Password යන දෙකම ඇතුළත් කරන්න.'
+      );
+      return;
+    }
+
+    if (cloudPassword.length < 6) {
+      setErrorMsg(
+        language === 'en'
+          ? 'Password must be at least 6 characters.'
+          : 'Password එක අවම වශයෙන් අක්ෂර 6ක් වත් තිබිය යුතුය.'
+      );
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      if (cloudTab === 'signin') {
+        const { error } = await supabase.auth.signInWithPassword({
+          email: trimmedEmail,
+          password: cloudPassword,
+        });
+        if (error) {
+          setErrorMsg(error.message);
+          return;
+        }
+        setSuccessMsg(
+          language === 'en'
+            ? 'Signed in! Syncing your study progress...'
+            : 'සාර්ථකව Sign In වුණා! ඔබගේ Study Data sync වෙමින් පවතී...'
+        );
+      } else {
+        const displayName =
+          cloudFullName.trim() || trimmedEmail.split('@')[0] || 'Student';
+        const { data, error } = await supabase.auth.signUp({
+          email: trimmedEmail,
+          password: cloudPassword,
+          options: {
+            data: {
+              full_name: displayName,
+              stream,
+              district,
+            },
+          },
+        });
+        if (error) {
+          setErrorMsg(error.message);
+          return;
+        }
+        if (!data.session) {
+          setSuccessMsg(
+            language === 'en'
+              ? 'Account created! Check your email to confirm, then sign in.'
+              : 'Account එක සෑදුවා! Email එක verify කර Sign In වන්න.'
+          );
+        } else {
+          setSuccessMsg(
+            language === 'en'
+              ? 'Account created and synced to cloud!'
+              : 'Account එක සාදා Cloud එකට sync වුණා!'
+          );
+        }
+      }
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/75 backdrop-blur-sm overflow-y-auto"
@@ -281,13 +380,13 @@ export function AuthModal({
         </div>
 
         <div className="p-6 space-y-5">
-          {/* Login / Create Profile Switcher */}
+          {/* Login / Create Profile / Cloud Sync Switcher */}
           {mode !== 'reset' && (
-            <div className="grid grid-cols-2 p-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900">
+            <div className="grid grid-cols-3 p-1 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900">
               <button
                 type="button"
                 onClick={() => switchMode('login')}
-                className={`inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center justify-center gap-1 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                   mode === 'login'
                     ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -299,7 +398,7 @@ export function AuthModal({
               <button
                 type="button"
                 onClick={() => switchMode('signup')}
-                className={`inline-flex items-center justify-center gap-1.5 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                className={`inline-flex items-center justify-center gap-1 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
                   mode === 'signup'
                     ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-xs'
                     : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
@@ -307,6 +406,18 @@ export function AuthModal({
               >
                 <UserPlus className="w-3.5 h-3.5 shrink-0" />
                 <span>{a.tabSignup}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => switchMode('cloud')}
+                className={`inline-flex items-center justify-center gap-1 py-2 text-xs font-semibold rounded-md transition-colors whitespace-nowrap ${
+                  mode === 'cloud'
+                    ? 'bg-white dark:bg-slate-800 text-emerald-600 dark:text-emerald-400 shadow-xs'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100'
+                }`}
+              >
+                <Cloud className="w-3.5 h-3.5 shrink-0" />
+                <span>Cloud</span>
               </button>
             </div>
           )}
@@ -329,6 +440,140 @@ export function AuthModal({
             >
               <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
               <span>{successMsg}</span>
+            </div>
+          )}
+
+          {/* SUPABASE CLOUD AUTH MODE */}
+          {mode === 'cloud' && (
+            <div className="space-y-4">
+              <div className="flex items-center justify-between rounded-lg bg-emerald-500/10 border border-emerald-500/25 px-3 py-2 text-[11px] text-emerald-800 dark:text-emerald-200">
+                <span className="font-medium">
+                  {language === 'en'
+                    ? 'Syncs profile, syllabus, error logs & challenges across devices.'
+                    : 'Profile, syllabus, error logs සහ challenges cloud එකේ sync කරයි.'}
+                </span>
+                <div className="flex items-center gap-1 shrink-0 ml-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCloudTab('signin');
+                      setErrorMsg(null);
+                      setSuccessMsg(null);
+                    }}
+                    className={`px-2 py-1 rounded font-semibold ${
+                      cloudTab === 'signin'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    Sign In
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setCloudTab('signup');
+                      setErrorMsg(null);
+                      setSuccessMsg(null);
+                    }}
+                    className={`px-2 py-1 rounded font-semibold ${
+                      cloudTab === 'signup'
+                        ? 'bg-emerald-600 text-white'
+                        : 'text-emerald-700 dark:text-emerald-300'
+                    }`}
+                  >
+                    Sign Up
+                  </button>
+                </div>
+              </div>
+
+              <form onSubmit={handleCloudAuthSubmit} className="space-y-3">
+                {cloudTab === 'signup' && (
+                  <div>
+                    <label
+                      htmlFor="cloud-fullname"
+                      className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                    >
+                      {a.fullNameLabel}
+                    </label>
+                    <input
+                      id="cloud-fullname"
+                      type="text"
+                      value={cloudFullName}
+                      onChange={(e) => setCloudFullName(e.target.value)}
+                      placeholder={a.fullNamePlaceholder}
+                      className="w-full px-3.5 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                )}
+
+                <div>
+                  <label
+                    htmlFor="cloud-email"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    Email
+                  </label>
+                  <div className="relative">
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      id="cloud-email"
+                      type="email"
+                      required
+                      value={cloudEmail}
+                      onChange={(e) => setCloudEmail(e.target.value)}
+                      placeholder="student@example.com"
+                      className="w-full pl-9 pr-3.5 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="cloud-password"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1"
+                  >
+                    Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="cloud-password"
+                      type={showCloudPassword ? 'text' : 'password'}
+                      required
+                      value={cloudPassword}
+                      onChange={(e) => setCloudPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full pl-3.5 pr-10 py-2 text-sm rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowCloudPassword((prev) => !prev)}
+                      aria-label={showCloudPassword ? 'Hide password' : 'Show password'}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700 dark:hover:text-slate-200"
+                    >
+                      {showCloudPassword ? (
+                        <EyeOff className="w-4 h-4" />
+                      ) : (
+                        <Eye className="w-4 h-4" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                <button
+                  type="submit"
+                  disabled={submitting}
+                  className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white transition-colors"
+                >
+                  <Cloud className="w-4 h-4 shrink-0" />
+                  <span>
+                    {cloudTab === 'signin'
+                      ? 'Sign In & Sync Cloud'
+                      : language === 'en'
+                      ? 'Create Cloud Account'
+                      : 'Cloud Account එකක් හදන්න'}
+                  </span>
+                </button>
+              </form>
             </div>
           )}
 
@@ -410,7 +655,6 @@ export function AuthModal({
                     </div>
                   </div>
 
-                  {/* PIN Prompt when a PIN-protected profile is selected */}
                   {selectedProfile &&
                     Boolean(selectedProfile.passwordHash && selectedProfile.passwordSalt) && (
                       <form
