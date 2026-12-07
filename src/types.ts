@@ -129,6 +129,7 @@ export interface StudentProfile {
   id: string;
   fullName: string;
   identifier?: string;
+  email?: string;
   stream: StreamId;
   district: string;
   passwordHash?: string;
