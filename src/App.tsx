@@ -230,6 +230,217 @@ export default function App() {
       setToast((curr) => (curr?.message === message ? null : curr));
     }, 4500);
   }, []);
+  const [cloudUserId, setCloudUserId] = useState<string | null>(null);
+  const [cloudHydrated, setCloudHydrated] = useState(false);
+
+  // Listen to Supabase Auth session & hydrate user_study_data on login
+  useEffect(() => {
+    if (!isSupabaseConfigured || !supabase) return;
+    const client = supabase;
+
+    let cancelled = false;
+
+    const applyCloudForSession = async (sessionUserId: string | null, email?: string | null) => {
+      if (cancelled) return;
+      if (!sessionUserId) {
+        setCloudUserId(null);
+        setCloudHydrated(false);
+        return;
+      }
+
+      setCloudUserId(sessionUserId);
+      setCloudHydrated(false);
+
+      const remote = await fetchUserStudyData(sessionUserId);
+      if (cancelled) return;
+
+      if (remote) {
+        const p = (remote.profile ?? {}) as Record<string, unknown>;
+        const sp = (remote.syllabus_progress ?? {}) as Record<string, unknown>;
+        const ch = (remote.challenges ?? {}) as Record<string, unknown>;
+
+        if (p.stream === 'physical' || p.stream === 'biological') {
+          setStream(p.stream);
+        }
+        if (typeof p.district === 'string' && p.district) {
+          setZScoreDistrict(p.district);
+        }
+        if (typeof p.targetZ === 'number') {
+          setZScoreTarget(p.targetZ);
+        }
+        if (typeof p.pinnedCourseId === 'string' && p.pinnedCourseId) {
+          setPinnedCourseId(p.pinnedCourseId);
+        }
+        if (typeof p.examDate === 'string' && p.examDate) {
+          setExamDate(p.examDate);
+        }
+
+        const completedIds = Array.isArray(sp.completedIds)
+          ? (sp.completedIds as string[])
+          : [];
+        const customLessons = Array.isArray(sp.customLessons)
+          ? (sp.customLessons as LessonItem[])
+          : [];
+
+        if (completedIds.length > 0 || customLessons.length > 0) {
+          const completedSet = new Set(completedIds);
+          setLessons((prev) => {
+            const mergedBase = prev.map((item) => ({
+              ...item,
+              completed: completedSet.has(item.id),
+            }));
+            const existingIds = new Set(mergedBase.map((i) => i.id));
+            const extraCustom = customLessons.filter((c) => !existingIds.has(c.id));
+            return [...mergedBase, ...extraCustom];
+          });
+        }
+
+        if (Array.isArray(remote.error_logs)) {
+          setErrorLogs(remote.error_logs);
+        }
+
+        if (ch.weeklyChallenge && typeof ch.weeklyChallenge === 'object') {
+          setWeeklyChallenge(ch.weeklyChallenge as WeeklyChallengeConfig);
+        }
+
+        const displayName =
+          (typeof p.fullName === 'string' && p.fullName.trim()) ||
+          email?.split('@')[0] ||
+          'Student';
+        const nextStream: StreamId =
+          p.stream === 'biological' ? 'biological' : 'physical';
+        const nextDistrict =
+          typeof p.district === 'string' && p.district ? p.district : 'colombo';
+
+        setAccounts((prev) => {
+          const existing = prev.find((acc) => acc.id === sessionUserId);
+          if (existing) {
+            return prev.map((acc) =>
+              acc.id === sessionUserId
+                ? {
+                    ...acc,
+                    fullName: displayName,
+                    email: email ?? acc.email,
+                    stream: nextStream,
+                    district: nextDistrict,
+                  }
+                : acc
+            );
+          }
+          return [
+            ...prev,
+            {
+              id: sessionUserId,
+              fullName: displayName,
+              email: email ?? undefined,
+              stream: nextStream,
+              district: nextDistrict,
+              createdAt: new Date().toISOString(),
+            },
+          ];
+        });
+        setAuthSession({ mode: 'student', userId: sessionUserId });
+      } else {
+        const fallbackName = email?.split('@')[0] || 'Student';
+        setAccounts((prev) => {
+          if (prev.some((acc) => acc.id === sessionUserId)) return prev;
+          return [
+            ...prev,
+            {
+              id: sessionUserId,
+              fullName: fallbackName,
+              email: email ?? undefined,
+              stream,
+              district: zScoreDistrict,
+              createdAt: new Date().toISOString(),
+            },
+          ];
+        });
+        setAuthSession({ mode: 'student', userId: sessionUserId });
+
+        const initialPayload = buildCloudPayload({
+          activeUser: {
+            id: sessionUserId,
+            fullName: fallbackName,
+            email: email ?? undefined,
+            stream,
+            district: zScoreDistrict,
+            createdAt: new Date().toISOString(),
+          },
+          stream,
+          zScoreDistrict,
+          zScoreTarget,
+          pinnedCourseId,
+          examDate,
+          lessons,
+          errorLogs,
+          weeklyChallenge,
+        });
+        await upsertUserStudyData(sessionUserId, initialPayload);
+      }
+
+      if (!cancelled) {
+        setAuthModalOpen(false);
+        setCloudHydrated(true);
+      }
+    };
+
+    client.auth.getSession().then(({ data }) => {
+      if (data.session?.user) {
+        void applyCloudForSession(data.session.user.id, data.session.user.email);
+      }
+    });
+
+    const {
+      data: { subscription },
+    } = client.auth.onAuthStateChange((_event, session) => {
+      if (session?.user) {
+        void applyCloudForSession(session.user.id, session.user.email);
+      } else {
+        setCloudUserId(null);
+        setCloudHydrated(false);
+      }
+    });
+
+    return () => {
+      cancelled = true;
+      subscription.unsubscribe();
+    };
+  }, []);
+
+  // Debounced cloud sync when signed in to Supabase (never runs in Guest Mode)
+  useEffect(() => {
+    if (!cloudUserId || !cloudHydrated) return;
+
+    const timer = window.setTimeout(() => {
+      const payload = buildCloudPayload({
+        activeUser,
+        stream,
+        zScoreDistrict,
+        zScoreTarget,
+        pinnedCourseId,
+        examDate,
+        lessons,
+        errorLogs,
+        weeklyChallenge,
+      });
+      void upsertUserStudyData(cloudUserId, payload);
+    }, 800);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    cloudUserId,
+    cloudHydrated,
+    activeUser,
+    stream,
+    zScoreDistrict,
+    zScoreTarget,
+    pinnedCourseId,
+    examDate,
+    lessons,
+    errorLogs,
+    weeklyChallenge,
+  ]);
 
   const handleToggleLanguage = () => {
     setLanguage((prev) => (prev === 'en' ? 'si' : 'en'));
