@@ -1,0 +1,6 @@
+{
+  "name": "LankaAL Study Hub",
+  "description": "Bilingual Sinhala and English study platform for Sri Lankan G.C.E. A/L Physical Science and Biological Science students with syllabus tracking, past papers hub, practice timer, formula vault, and admin moderation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
